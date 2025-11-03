@@ -1,4 +1,4 @@
-import type { FlattenedField } from 'payload'
+import type { Block, FlattenedField } from 'payload'
 
 import { InvalidConfiguration } from 'payload'
 import {
@@ -56,6 +56,7 @@ type Args = {
   rootTableIDColType: IDType
   rootTableName: string
   setColumnID: SetColumnID
+  sharedBlocks?: Set<Block>
   uniqueRelationships: Set<string>
   versions: boolean
   /**
@@ -97,6 +98,7 @@ export const traverseFields = ({
   rootTableIDColType,
   rootTableName,
   setColumnID,
+  sharedBlocks,
   uniqueRelationships,
   versions,
   withinLocalizedArrayOrBlock,
@@ -450,8 +452,11 @@ export const traverseFields = ({
               },
             }
 
-            const baseForeignKeys: Record<string, RawForeignKey> = {
-              _parentIdFk: {
+
+            const isSharedBlock = sharedBlocks && sharedBlocks.has(block);
+            const baseForeignKeys: Record<string, RawForeignKey> = {}
+            if (!isSharedBlock) {
+              baseForeignKeys._parentIdFk = {
                 name: `${blockTableName}_parent_id_fk`,
                 columns: ['_parentID'],
                 foreignColumns: [
@@ -461,7 +466,7 @@ export const traverseFields = ({
                   },
                 ],
                 onDelete: 'cascade',
-              },
+              }
             }
 
             const isLocalized =
