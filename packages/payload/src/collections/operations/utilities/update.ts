@@ -51,6 +51,7 @@ export type SharedUpdateDocumentArgs<TSlug extends CollectionSlug> = {
   req: PayloadRequest
   select: SelectType
   showHiddenFields: boolean
+  unpublishSpecificLocale?: string
 }
 
 /**
@@ -90,6 +91,7 @@ export const updateDocument = async <
   req,
   select,
   showHiddenFields,
+  unpublishSpecificLocale,
 }: SharedUpdateDocumentArgs<TSlug>): Promise<TransformCollectionWithSelect<TSlug, TSelect>> => {
   const password = data?.password
   const isSavingDraft =
@@ -114,6 +116,11 @@ export const updateDocument = async <
     overrideLock,
     req,
   })
+
+  // /////////////////////////////////////
+  // AfterRead runs on original doc
+  // to transform doc into 1 locale
+  // /////////////////////////////////////
 
   const originalDoc = await afterRead({
     collection: collectionConfig,
@@ -241,28 +248,43 @@ export const updateDocument = async <
   let result: JsonObject = await beforeChange(beforeChangeArgs)
   let snapshotToSave: JsonObject | undefined
 
-  if (config.localization && collectionConfig.versions) {
-    if (publishSpecificLocale) {
+  if (payload.config.localization && collectionConfig.versions) {
+    if (publishSpecificLocale || unpublishSpecificLocale) {
+      // snapshot will have full data before publishing/unpublishing
       snapshotToSave = deepCopyObjectSimple(result)
 
-      // the published data to save to the main document
-      result = await beforeChange({
-        ...beforeChangeArgs,
-        docWithLocales:
-          (await getLatestCollectionVersion({
-            id,
-            config: collectionConfig,
-            payload,
-            published: true,
-            query: {
-              collection: collectionConfig.slug,
-              locale,
-              req,
-              where: combineQueries({ id: { equals: id } }, accessResults),
-            },
-            req,
-          })) || {},
+      const currentPublishedDocWithLocales = await getLatestCollectionVersion<
+        DataFromCollectionSlug<TSlug>
+      >({
+        id,
+        config: collectionConfig,
+        payload,
+        published: true,
+        query: {
+          collection: collectionConfig.slug,
+          locale,
+          req,
+          where: combineQueries({ id: { equals: id } }, accessResults),
+        },
+        req,
       })
+
+      if (unpublishSpecificLocale && !currentPublishedDocWithLocales) {
+        // doc has never been published and is not being published now
+        result = snapshotToSave
+      } else {
+        // result will contain only published localized data
+        result = await beforeChange({
+          ...beforeChangeArgs,
+          docWithLocales: currentPublishedDocWithLocales || {},
+          ...(unpublishSpecificLocale
+            ? {
+                data: {},
+                skipValidation: true,
+              }
+            : {}),
+        })
+      }
     }
   }
 
@@ -291,6 +313,8 @@ export const updateDocument = async <
   if (!isSavingDraft) {
     // Ensure updatedAt date is always updated
     dataToUpdate.updatedAt = new Date().toISOString()
+
+    // Publishing - save main collection document
     result = await req.payload.db.updateOne({
       id,
       collection: collectionConfig.slug,
@@ -316,6 +340,7 @@ export const updateDocument = async <
       publishSpecificLocale,
       req,
       snapshot: snapshotToSave,
+      unpublishSpecificLocale,
     })
   }
 

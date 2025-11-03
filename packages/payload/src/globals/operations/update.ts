@@ -45,6 +45,7 @@ type Args<TSlug extends GlobalSlug> = {
   select?: SelectType
   showHiddenFields?: boolean
   slug: string
+  unpublishSpecificLocale?: string
 }
 
 export const updateOperation = async <
@@ -55,6 +56,10 @@ export const updateOperation = async <
 ): Promise<TransformGlobalWithSelect<TSlug, TSelect>> => {
   if (args.publishSpecificLocale) {
     args.req.locale = args.publishSpecificLocale
+  }
+
+  if (args.unpublishSpecificLocale) {
+    args.req.locale = args.unpublishSpecificLocale
   }
 
   const {
@@ -72,6 +77,7 @@ export const updateOperation = async <
     req,
     select: incomingSelect,
     showHiddenFields,
+    unpublishSpecificLocale,
   } = args
 
   try {
@@ -237,24 +243,37 @@ export const updateOperation = async <
     let snapshotToSave: JsonObject | undefined
 
     if (payload.config.localization && globalConfig.versions) {
-      if (publishSpecificLocale) {
+      if (publishSpecificLocale || unpublishSpecificLocale) {
+        // snapshot will have full data before publishing/unpublishing
         snapshotToSave = deepCopyObjectSimple(result)
 
-        // the published data to save to the main document
-        result = await beforeChange({
-          ...beforeChangeArgs,
-          docWithLocales:
-            (
-              await getLatestGlobalVersion({
-                slug,
-                config: globalConfig,
-                payload,
-                published: true,
-                req,
-                where: query,
-              })
-            )?.global || {},
-        })
+        const currentPublishedDocWithLocales = (
+          await getLatestGlobalVersion({
+            slug,
+            config: globalConfig,
+            payload,
+            published: true,
+            req,
+            where: query,
+          })
+        )?.global
+
+        if (unpublishSpecificLocale && !currentPublishedDocWithLocales) {
+          // doc has never been published and is not being published now
+          result = snapshotToSave
+        } else {
+          // result will contain only published localized data
+          result = await beforeChange({
+            ...beforeChangeArgs,
+            docWithLocales: currentPublishedDocWithLocales || {},
+            ...(unpublishSpecificLocale
+              ? {
+                  data: {},
+                  skipValidation: true,
+                }
+              : {}),
+          })
+        }
       }
     }
 
@@ -310,6 +329,7 @@ export const updateOperation = async <
         req,
         select,
         snapshot: snapshotToSave,
+        unpublishSpecificLocale,
       })
 
       result = {
